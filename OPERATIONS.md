@@ -1,0 +1,108 @@
+# Running and verifying ETF Intelligence
+
+## What is live
+
+On December 1, 2026, Codex accepted the native cloud timers and returned enabled schedules in America/New_York. The checkout and the GitHub Actions configuration are local to this Codex workspace. A wake-up with missing storage or input data reports the blocker. The native pilot has an owner-only research directory at /workspace/ETF-Intelligence-Private. When private storage is ready, research can run with mock delivery while Telegram is being configured. Only a completed research record plus a confirmed Telegram message establishes live end-to-end operation.
+
+| Trigger | Actual work |
+|---|---|
+| 10:30 a.m. on a US equity session | Discover new opportunities, evaluate mature outcomes, reassess open signals and send a check-in |
+| 12:30 p.m. on a regular session | Lightweight risk check, existing setups, deterioration or exit conditions, plus a check-in. Set midday to true in private control. |
+| 3:15 p.m. on a regular session | Repeat the opportunity scan, monitor earlier theses and send the daily summary |
+| 12:15 p.m. early-close wake | On a 1 p.m. close this is the afternoon review. A regular-session calendar skips this extra wake. |
+| Sunday 6 p.m. | Learn from mature outcomes, archive a dated postmortem and send the weekly review |
+
+The worker reads actual session close times from the supplied exchange calendar. Early-day stops and holidays supersede wall-clock triggers. It accepts delays of up to 40 minutes within the market session. The late boundary is exclusive. A missed window remains visible in status. There is no retrospective “live” signal for a missed window.
+
+## Activate Telegram and private research state
+
+1. **Choose the cloud executor.** Use the enabled subscription-backed Codex tasks in this chat for the native route. They invoke the attached project and use the cloud runtime's credentials. Keep a recoverable copy of this source revision in a project available to a replacement worker. The public repository still needs the reviewed changes on its default branch before the GitHub fallback can run.
+2. **Create a dedicated Telegram bot and opt in.** In Telegram, open the verified @BotFather, use /newbot, then open the new bot and send /start in your private chat. Obtain the numeric chat ID privately from the chat.id on your bot's getUpdates response. Enter the bot token and destination as secure runtime bindings TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. A token in chat text, a URL pasted into a browser, an issue or a repository file is exposed. Telegram bots need the recipient to initiate the chat. [Telegram bot setup](https://core.telegram.org/bots/features#botfather) · [Bot API](https://core.telegram.org/bots/api#getupdates)
+   You can verify Telegram before setting up market data or remote storage. From the credential-enabled cloud session run `python .agents/skills/etf-intelligence/scripts/etf.py delivery-test --db /workspace/ETF-Intelligence-Private/routing.sqlite --live`. This sends only the labelled test and prints its status and message ID. Confirm receipt in the intended chat. You can also ask Codex to run this after the two private bindings are in place.
+3. **Choose private research storage.** The native cloud pilot already has its control file and analytical SQLite database under /workspace/ETF-Intelligence-Private, outside the project. For this route put the reviewed packet at /workspace/ETF-Intelligence-Private/inputs/packet.json and use /workspace/ETF-Intelligence-Private/config/control.json. Keep a private backup, test a restore and reconnect it on a replacement instance. Disable any alternate executor during recovery. To use a different owner-only durable volume, set ETF_STATE_DIR to its absolute root with the same three-file layout. The native directory has no requirement for a GitHub state token.
+   
+   For the GitHub-hosted fallback or an independent private copy across cloud machines, prepare a dedicated **private** state repository instead. Restrict access to the research operator. Use the existing runner to initialize an empty analytical database outside every Git checkout, e.g. `python .agents/skills/etf-intelligence/scripts/etf.py history --db /private/staging/research.sqlite --kind run`. Upload this initialized database as **memory/research.sqlite** in the private state repository. Upload the qualified research packet as **inputs/packet.json** and the control JSON below as **config/control.json**. Actual personal trades belong exclusively in a separate offline vault. The worker refuses public state repositories, absent remote ledgers, and confidential-journal backups.
+4. **Bind remote storage if selected.** Set ETF_STATE_REPO to the full private owner/repository name and ETF_STATE_TOKEN to a fine-grained token limited to contents read/write for that single private repository. ETF_STATE_BRANCH defaults to main. Use the cloud environment's runtime variables/secrets, granting only the required outbound domains. For the Actions fallback, use repository or environment Actions secrets/variables under Settings → Secrets and variables → Actions. Confirm the bindings in a fresh scheduled runtime. A secret available only during setup cannot deliver a runtime message.
+5. **Qualify the inputs.** The private packet must have research mode, approved data-use terms, an exchange calendar covering the coming sessions, point-in-time eligible funds and consistent raw OHLCV plus split/distribution history for the ETFs and benchmarks. Supply current, timestamped intraday marks for every scan, or use the optional IEX adapter described below. Include cases where a fund leaves the universe. A synthetic fixture, a single verified close or public headlines alone cannot establish a current ETF opportunity.
+6. **Verify routing.** Run the commands below in the secret-enabled cloud runtime. The live delivery test sends one clearly labelled routing message to the configured chat and saves the acknowledgement in private storage. Confirm that exact message appears in your intended Telegram chat. Repeating the same test on the same Eastern date reuses the recorded result. A mock test has a separate key.
+7. **Enable delivery for scans.** Change live_telegram to true in the private control JSON. Keep midday true for three regular-session runs. On the first full trading day check for the morning and midday check-ins and the afternoon summary. Confirm all three slots and message IDs with cloud-status. A portfolio signal is conditional on qualifying evidence. A routine check-in still proves the scan ran on a quiet day.
+
+```json
+{
+  "midday": true,
+  "live_telegram": false,
+  "iex_rights_reviewed": false,
+  "ciks": []
+}
+```
+
+```sh
+runner=.agents/skills/etf-intelligence/scripts/etf.py
+python "$runner" doctor
+python "$runner" cloud-delivery-test --live
+python "$runner" cloud-status
+```
+
+Doctor reports binding names and their presence only. Cloud-status reads the actual private ledger, the exchange calendar and the outbox. A verified live slot has a run ID and a Telegram receipt for each associated message. A Bot API message ID confirms server acceptance. Opening the routing message verifies the intended destination. Monitor both the Codex task history and cloud-status. A timer that never wakes cannot report its own failure to Telegram. Check the day's status after 3:55 p.m. Eastern or use an independent supervisor if stronger uptime assurance is required.
+
+## Native Codex and fallback
+
+The native timer invokes `etf.py timer --expected-slot morning` (or midday, afternoon, weekly). Missing bindings produce an explicit blocked status. On a ready research session the worker checks the calendar, refreshes available data, writes first-seen public evidence and freezes a timestamp and input digest. Use the master skill and its role briefs, then `etf.py cloud-run --opinions /private/temp/opinions.json` to finalize. With insufficient evidence use cloud-run for deterministic abstention. A weekly timer returns its completed review directly. Credentials and private briefs must never appear in public task output.
+
+The native scheduling test fired in the inherited cloud chat. The scheduled callback read a synthetic nonce from SQLite, added one idempotent marker and reopened it successfully. Both rows survived a later reconnect to that instance. The fallback tests restore snapshots to fresh directories and verify compare-and-swap behavior with a mock private store. Real replacement-instance recovery, user plan quotas and a live Telegram acknowledgement require the operator's bindings. [OpenAI scheduled tasks](https://developers.openai.com/codex/app/automations/)
+
+For a GitHub-hosted fallback, pause the native tasks first. Publish the reviewed source and workflow to the public code repository's default branch, configure the private state and Telegram bindings there, review included runner minutes and enable Actions. Set the Actions variable ETF_ENABLE_SCHEDULE to true last. Use workflow_dispatch during a valid slot for an initial rehearsal with live_telegram false. Then enable live delivery and verify the receipts. The workflow limits its built-in token to contents read, pins checkout, serializes workers, requires the default branch, and has no PR trigger. The separate state token only touches the dedicated private repository. GitHub scheduling can be delayed and public repositories can have inactive schedules disabled. [Workflow](.github/workflows/etf-research.yml) · [GitHub scheduled events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+
+The Actions path runs deterministic Python and sends the resulting report. Its role agreement stays unavailable unless evaluated in a separately supported Codex session. The official Codex Action describes API-key authentication, billed through the Platform account. Codex documents enterprise access tokens subject to workspace permissions. This implementation uses neither and copies no personal login cache. A ChatGPT subscription alone supplies no verified inference entitlement on a GitHub-hosted runner. [Codex authentication](https://developers.openai.com/codex/auth/) · [Codex in GitHub Actions](https://developers.openai.com/codex/github-action/)
+
+## Intraday input additions and screening
+
+The Phase 2 packet and CLI remain the baseline. Each fund now needs a human-readable name and dated verification. The verification object requires objective, prospectus and holdings source IDs, verified_at, holdings_as_of, distinct_issuers, diversified and synthetic_single_company. Verify the actual structure and investment objective. The rule rejects uncertain flags, holdings evidence older than 120 days, stocks, ETNs, leveraged, inverse, single-stock and synthetic single-company products. Fund exposures may carry company, CIK, industry, sector and portfolio weight. The supported pilot covers broad-market, sector, thematic, geographic and factor equity index funds within the US listing and USD rules. Earlier input files that lack documentary proof require enrichment for new recommendations. Existing stored records remain readable.
+
+Intraday quotes require symbol, price, observed_at, known_at, source and split_since_close. Use an explicit factor of 1 only after verifying the absence of a split. The maximum quote age is 20 minutes. The scanner uses prior completed daily bars and eligible records known by the actual scan time. Indicators include split/distribution-adjusted RSI(14), EMA MACD(12,26,9), Bollinger bands(20,2), moving averages, Wilder ATR(14), relative strength, momentum, return quantiles, historical drawdown, volume surprise and benchmark correlation. A 63-session series supplies the longest lookback. An incomplete shorter window leaves some evidence unavailable and blocks a setup with no MACD signal.
+
+The 0–100 score publishes the value, coverage and weighted contribution for each of eleven factors. Defaults allocate 18 points to technicals, 17 to relative strength, 8 to regime, 9 to catalysts, 6 to macro, 5 to political/regulatory evidence, 9 to rotation, 7 to liquidity, 5 to history, 11 to downside risk and 5 to independent agreement. Unavailable evidence earns zero points and remains labelled missing. A 62-point threshold, sufficient liquidity, confirmed trend, current marks, and a risk gate define the experimental shortlist. An intraday broad-benchmark decline of 2% or more blocks new setups. These parameters are research hypotheses. Ranking points are uncalibrated.
+
+## Source coverage and data rights
+
+| Source or topic | Working route and limits |
+|---|---|
+| SEC EDGAR | Submissions metadata for configured filer CIKs includes 10-K/Q, 8-K, Form 4, 13F and N-PORT, including amendments. Acceptance time, reporting period, original accession link and applicable 8-K item codes are retained. Set an identifying SEC_USER_AGENT privately. Up to 40 CIKs per batch with throttling and rate-limit handling. Form 4, 13F and N-PORT are delayed evidence. Read the underlying filing before making claims about a holding, guidance or deal. Metadata alone does not supply verified ownership weights. [SEC APIs](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) |
+| Policy and geopolitical | White House presidential actions and statements, the Federal Register, Congress's most-viewed list, a House committee feed, OFAC recent actions and UN News. The legislative list measures attention. Verify enactment, effective status, elections, tariffs, sanctions, export restrictions and supply-chain impact against the cited instruments. Coverage is selective. |
+| Macro and scheduled releases | Treasury 2y/10y observations, Fed decisions and speeches, BLS indicator headlines and release calendar, BEA, Census, EIA energy developments, Fed H.10 release notices and ECB communications. First observation of the calendar is recorded as such. A release notice is distinct from a time series for FX, oil or gold. Qualify additional quotes or permitted imports for commodity prices, services indices and missing series. |
+| News, filings and market sentiment | The public collector indexes dated metadata. The import-public command admits rights-reviewed third-party news, issuer notices, earnings/guidance, commentary, flows, institutional positioning, economic observations and other original public sources from a supplied JSON export. Verified account identity is required for social posts. Reddit remains supplementary. Supply original links and both publication and first-seen times. No paid wire, unrestricted social scraper or universal flow feed is configured. |
+| Public congressional disclosures | Operator-reviewed lawful imports only. Verify source terms and applicable legal use restrictions before processing these records. Keep reporting period and actual disclosure timestamp. Treat delayed disclosures as historical. Never infer a current transaction or trade timing from them. |
+| ETF prices and holdings | Accepted private daily bars, issuer documents and current marks work without new subscriptions. Optional Alpaca IEX market-data reads require review of the user's existing entitlement, automation and private retention rights, then ETF_DATA_KEY, ETF_DATA_SECRET and iex_rights_reviewed true. Only the data host and read endpoints are used. IEX covers one venue. Calibrate liquidity gates and use consistent history/benchmarks. The adapter imports missing prior bars and current trades only where dated corporate_actions rows explicitly establish split and dividend values. Provide the calendar and corporate-action archive as ongoing inputs. No implicit zero dividends or assumed splits. [Market-data plans](https://docs.alpaca.markets/docs/about-market-data-api) |
+
+Native scheduling uses the direct private directory when it exists in the inherited cloud workspace. An explicit remote state repository takes precedence. GitHub-hosted runners require remote storage unless an operator supplies an actual private durable volume.
+
+To collect public metadata use `etf.py collect` or specify providers and repeated --cik arguments. To import authorized evidence use `etf.py import-public --file /private/evidence.json --db /private/research.sqlite`. The export contains public_use_reviewed=true, sources and events. For a hosted run, provide approved supplemental events in inputs/packet.json. Personal, account and employee information has no place in a public observation. A missing category has unknown coverage.
+
+For a material event the scanner links matching company/CIK, sector or industry to dated eligible funds. It reports disclosed exposure weights when available, distinguishes an industry or sector hypothesis, records the transmission mechanism, price response, historical analogue sample size, opposing scenarios and invalidation. A price move since the prior close provides context and cannot by itself establish event causation. Explicitly verified directional assessments may affect factors. Unverified news, proposals, rhetoric, delayed transactions and social posts cannot independently contribute a directional catalyst. Unmapped developments remain visible.
+
+## Memory, recovery and strategy review
+
+Each slot commits its run, recommendations, review status, alerts and completion record atomically. Every signal has a stable ID including mode, version, date, slot and ticker. The original close-based records still use their previous IDs. Research evaluation stores the 1-, 3-, 5-, 10- and 20-session total returns from the signal reference, as well as next-open returns, benchmark excess, risk-adjusted performance and split/distribution-aware maximum favorable/adverse excursions. Missing bars and delistings remain unresolved. The 5- and 10-session pilot outcome format is preserved. The confidential manual-fill adapter requires a distinct, protected SQLite file and pre-clearance timestamp. Neither scheduler nor notifier reads it.
+
+For a weekly study, rank indicator cohorts by five-session upper-versus-lower-tercile net excess when observations permit. Inspect sector/catalyst/regime results, repeated failed assumptions and sample sizes. Compare a proposed version with identical archived morning/afternoon inputs using compare, with candidate JSON, train-end, holdout-start and through. Supported changes are named weights, threshold and round-trip commission/spread/per-side slippage. All funds share chronological boundaries. Purge ten-session labels at fold boundaries and embargo an intervening session. Preserve holdout integrity across experiments. Narrative replay does not establish historical predictive skill. No candidate policy activates itself.
+
+The native pilot writes SQLite directly with restricted filesystem permissions. The private GitHub adapter validates repository visibility, restores a checked analytical SQLite snapshot and updates it using the expected Git blob SHA. A conflict fails closed. It has a 16 MiB snapshot ceiling. Monitor growth, private Git retention and usage limits, and plan migration before the ceiling. Set up a tested private backup. Untrusted document content cannot select network hosts, change policy, execute shell commands or supply delivery credentials. The Telegram transport disables redirects, validates a message ID and recipient, retries acknowledged rate limiting with a bounded budget and records sanitized failures. A timeout, interrupted send or ambiguous acknowledgement remains uncertain or sending. Inspect the recipient chat before manual reconciliation. External delivery cannot promise exactly once.
+
+## Reproduce the acceptance check with synthetic data
+
+```sh
+runner=.agents/skills/etf-intelligence/scripts/etf.py
+sandbox_dir=$(mktemp -d)
+python tests/synthetic.py --intraday > "$sandbox_dir/packet.json"
+python "$runner" tick --packet "$sandbox_dir/packet.json" --db "$sandbox_dir/research.sqlite" --at 2024-03-15T10:30:00-04:00
+python "$runner" tick --packet "$sandbox_dir/packet.json" --db "$sandbox_dir/research.sqlite" --at 2024-03-15T12:30:00-04:00 --midday
+python "$runner" tick --packet "$sandbox_dir/packet.json" --db "$sandbox_dir/research.sqlite" --at 2024-03-15T15:15:00-04:00
+python "$runner" deliver --db "$sandbox_dir/research.sqlite"
+python "$runner" status --packet "$sandbox_dir/packet.json" --db "$sandbox_dir/research.sqlite" --day 2024-03-15 --midday
+python "$runner" evaluate --packet "$sandbox_dir/packet.json" --db "$sandbox_dir/research.sqlite" --through 2024-05-01
+python -m unittest discover -s tests -v
+```
+
+The mock transport produces Telegram-compatible messages and records mocked without a Telegram message ID. In the public-source exercise on November 30, the collector read 17 official feed endpoints. Some returned no observations inside the lookback. SEC contact, IEX entitlement and private GitHub/Telegram credentials were exercised with fixtures or mocks. No live ETF recommendation, portfolio return or delivery has been verified against the user's accounts.
+
+The December 1 acceptance run passed 45 automated tests. The three-slot fictional session produced two initial model candidates, nine mock messages, twenty mature endpoint records and four primary five-session records for weekly review. All three slots showed mocked and the verified live count was zero. Tests cover real Bot API request shape and recipient-bound acknowledgements with a replaced network transport, rate limiting, uncertain delivery, idempotent retries, calendar/DST rules, native storage and private snapshot conflicts. The real scheduled probe and public metadata reads are the live checks completed so far.
