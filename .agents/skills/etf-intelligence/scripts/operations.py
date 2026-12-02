@@ -8,6 +8,8 @@ from pathlib import Path
 
 from alerts import dispatch, enqueue, preview
 from cloud_state import NativeState, PrivateState, native_root
+from intake import public_intake
+from recovery import scheduled_backup
 from ledger import connect, entries, put
 from health import daily_receipts, readiness, smoke
 from market import NY, Packet, digest, instant
@@ -146,13 +148,14 @@ def hosted_worker(prepare=False, opinions=None, expected_slot=None):
             checkpoint()
             receipts = deliver()
             checkpoint()
-            return {"status":result["status"],"delivery_states":[r["state"] for r in receipts]}
+            return {"status":result["status"], "run":result["run"],
+                    "delivery_states":[r["state"] for r in receipts], "backup":scheduled_backup()}
         finally:
             db.close()
 
 
 def add_commands(subs):
-    specs = {"timer":["expected-slot"], "doctor":[], "delivery-test":["db"], "status":["packet","db","day"], "cloud-status":[], "cloud-delivery-test":[], "import-public":["db","file"],"collect":[], "tick":["packet","db","at"], "prepare":["packet","db","at"],
+    specs = {"public-intake":[], "timer":["expected-slot"], "doctor":[], "delivery-test":["db"], "status":["packet","db","day"], "cloud-status":[], "cloud-delivery-test":[], "import-public":["db","file"],"collect":[], "tick":["packet","db","at"], "prepare":["packet","db","at"],
              "alerts":["db"],"deliver":["db"],"cloud-run":[], "cloud-prepare":[],
              "compare":["packet","db","candidate","train-end","holdout-start","through"]}
     for name,required in specs.items():
@@ -175,12 +178,18 @@ def add_commands(subs):
 
 
 def command(args):
+    if args.op=="public-intake":
+        return public_intake("on-demand")
     if args.op=="timer":
         if args.expected_slot not in {"morning","midday","afternoon","weekly"}:
             raise ValueError("invalid timer slot")
         health = readiness()
         if not health["store_configured"] or health.get("input_packet_present") is False:
-            return {**health,"expected_slot":args.expected_slot,"checked_at":utcnow().isoformat(),
+            details = {}
+            if health["store_configured"] and health["input_packet_present"] is False:
+                details["public_intake"] = public_intake(args.expected_slot)
+                details["backup"] = scheduled_backup()
+            return {**health,**details,"expected_slot":args.expected_slot,"checked_at":utcnow().isoformat(),
                     "research_status":"blocked before market scan","telegram_status":"no delivery"}
         return hosted_worker(prepare=True,expected_slot=args.expected_slot)
     if args.op=="doctor":

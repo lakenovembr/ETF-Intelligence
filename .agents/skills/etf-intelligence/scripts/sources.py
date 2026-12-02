@@ -14,6 +14,7 @@ from urllib.parse import urlencode, urljoin, urlsplit
 from market import NY, digest, instant
 
 FEEDS = {
+    "sec-news": ("https://www.sec.gov/news/pressreleases.rss", "regulatory", "securities market announcements"),
     "house-committee": ("https://financialservices.house.gov/news/rss.aspx", "political", "congressional committee"),
     "un-news": ("https://news.un.org/feed/subscribe/en/news/all/rss.xml", "geopolitical", "international developments"),
     "fx": ("https://www.federalreserve.gov/feeds/h10.xml", "macro", "foreign exchange release"),
@@ -211,16 +212,23 @@ def collect(providers=None, ciks=(), getter=fetch, clock=lambda:datetime.now(tim
         elif p == "bls-calendar":
             tasks.append((p,CALENDAR,release_calendar))
         elif p == "treasury":
-            # Treasury supplies observation dates. Never backdate publication/first-seen metadata.
-            from treasury import curve
-            today = clock().astimezone(NY).date().isoformat()
-            url = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
-                   "?data=daily_treasury_yield_curve&field_tdr_date_value_month="+today[:7].replace("-",""))
+            url = "https://home.treasury.gov/api/rates/daily_treasury_yield_curve/current.json"
             def yields(raw,now,source_url=url):
-                obs = curve(today,lambda _:raw)
-                title = f'Treasury 2y {obs["two_year_pct"]}%, 10y {obs["ten_year_pct"]}%, slope {obs["slope_bps"]} bp'
-                yield event("treasury",source_url,title,instant(obs["observation_day"]+"T00:00:00Z"),now,"macro",
-                            "Treasury yields",precision="observation date only", observation_day=obs["observation_day"])
+                artifact = json.loads(raw)
+                if artifact.get("complete") is not True or artifact.get("legacy_type") != "daily_treasury_yield_curve":
+                    raise ValueError("incomplete or unexpected Treasury release")
+                current = artifact["current"]
+                day = datetime.strptime(current["Date"], "%m/%d/%Y").date()
+                published = instant(artifact["published_at"])
+                if day.isoformat() != artifact["effective_date"] or day > published.astimezone(NY).date():
+                    raise ValueError("inconsistent Treasury release dates")
+                if now.astimezone(NY).date() - day > timedelta(days=10):
+                    raise ValueError("stale Treasury observation")
+                from market import number
+                short, long = number(float(current["2 Yr"])), number(float(current["10 Yr"]))
+                title = f"Treasury 2y {short}%, 10y {long}%, slope {round(100*(long-short), 4)} bp"
+                yield event("treasury",source_url,title,published,now,"macro","Treasury yields",
+                            observation_day=day.isoformat())
             tasks.append((p,url,yields))
         elif p in {"ofac","register"}:
             tasks.append((p,OFAC if p=="ofac" else REGISTER,sanctions if p=="ofac" else register))
