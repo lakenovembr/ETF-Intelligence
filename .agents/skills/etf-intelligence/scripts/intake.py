@@ -3,6 +3,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 import json
+import re
 from urllib.error import HTTPError
 import xml.etree.ElementTree as ET
 import zipfile
@@ -18,7 +19,7 @@ FUNDS = ("SPY", "XLK", "XLF", "XLV")
 HOLDINGS = "https://www.ssga.com/library-content/products/fund-data/etfs/us/holdings-daily-us-en-{}.xlsx"
 
 
-def holdings_report(symbol, getter, now):
+def holdings_report(symbol, getter, now, *, include_exposures=False):
     url = HOLDINGS.format(symbol.lower())
     with zipfile.ZipFile(BytesIO(getter(url))) as book:
         def sheet(name):
@@ -46,8 +47,17 @@ def holdings_report(symbol, getter, now):
     identifiers = {r["C"] for r in rows[4:] if r.get("C") and r.get("B") and r.get("E")}
     if not identifiers or age < timedelta(0):
         raise ValueError("invalid holdings disclosure")
-    return {"status": "ok" if age <= timedelta(days=120) else "stale",
+    result = {"status": "ok" if age <= timedelta(days=120) else "stale",
+            "distinct_issuers": len({i[:6] for i in identifiers if re.fullmatch(r"[A-Z0-9]{8}[0-9]", i)}),
             "as_of": date.isoformat(), "security_identifiers": len(identifiers), "url": url}
+    if include_exposures:
+        if rows[3].get("E") != "Weight":
+            raise ValueError("unrecognized issuer weight column")
+        disclosed = [{"company": r["A"], "weight": float(r["E"]) / 100}
+                     for r in rows[4:] if r.get("A") and re.fullmatch(r"[A-Z0-9]{8}[0-9]", r.get("C", ""))
+                     and r.get("E") and float(r["E"]) > 0]
+        result["top_disclosed"] = sorted(disclosed, key=lambda h: -h["weight"])[:20]
+    return result
 
 
 def public_intake(slot, clock=lambda: datetime.now(timezone.utc)):

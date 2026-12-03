@@ -9,12 +9,16 @@ from pathlib import Path
 from alerts import dispatch, enqueue, preview
 from cloud_state import NativeState, PrivateState, native_root
 from intake import public_intake
+from urllib.error import HTTPError
+from zipfile import BadZipFile
+from xml.etree.ElementTree import ParseError
 from recovery import scheduled_backup
 from ledger import connect, entries, put
 from health import daily_receipts, readiness, smoke
 from market import NY, Packet, digest, instant
 from memory import evaluate_history
 from prices import refresh
+from packet_builder import ensure_packet, rights_reviewed
 from research import STRATEGY, known_history, research_scan
 from roles import role_packets
 from schedule import due_slot, ingest, process, with_evidence
@@ -106,8 +110,8 @@ def hosted_worker(prepare=False, opinions=None, expected_slot=None):
                 frozen = dict(entries(db,"prepared")).get(key)
                 done = db.execute("SELECT 1 FROM events WHERE kind='scheduled_result' AND identity=?",(key,)).fetchone()
                 if not (frozen or done):
-                    if control.get("iex_rights_reviewed") and slot!="weekly":
-                        updated = refresh(packet,at,control,clock=utcnow)
+                    if rights_reviewed(control) and slot!="weekly":
+                        updated = refresh(packet,at,{**control,"iex_rights_reviewed": True},clock=utcnow)
                         archive_prices(db,packet,updated)
                         packet = restore_prices(db,packet)
                     if slot!="midday":
@@ -184,6 +188,20 @@ def command(args):
         if args.expected_slot not in {"morning","midday","afternoon","weekly"}:
             raise ValueError("invalid timer slot")
         health = readiness()
+        if health["store_configured"] and health["storage"] == "private cloud directory":
+            try:
+                blocked = ensure_packet(configured_store(), args.expected_slot, utcnow())
+            except (OSError, ValueError, TypeError, KeyError, BadZipFile, ParseError) as exc:
+                blocked = {"research_status": "blocked generating market inputs",
+                           "error": type(exc).__name__}
+                if isinstance(exc, HTTPError):
+                    blocked["http_status"] = exc.code
+            if blocked:
+                if "research_status" in blocked:
+                    blocked["public_intake"] = public_intake(args.expected_slot)
+                    blocked["backup"] = scheduled_backup()
+                return blocked
+            health = readiness()
         if not health["store_configured"] or health.get("input_packet_present") is False:
             details = {}
             if health["store_configured"] and health["input_packet_present"] is False:
